@@ -1114,6 +1114,41 @@ describe('treesitter parser API', function()
     end)
   end)
 
+  it('does not rescan unchanged trees with no combined injections', function()
+    local result = exec_lua(function()
+      local api, q = vim.api, vim.treesitter.query
+      local lines = { '| a | b |', '|---|---|', '| a | b |', '| c | d |' }
+      api.nvim_buf_set_lines(0, 0, -1, false, lines)
+      local injection = [[
+        ((code_span) @injection.content
+          (#set! injection.language "lua")
+          (#set! injection.combined))
+      ]]
+      q.set('markdown_inline', 'injections', injection)
+      local query = q.get('markdown_inline', 'injections')
+      local count, iter = 0, query.iter_matches
+      function query:iter_matches(...)
+        count = count + 1
+        return iter(self, ...)
+      end
+
+      local parser = vim.treesitter.get_parser(0, 'markdown')
+      for i = 0, 3 do
+        parser:parse({ i, i + 1 })
+      end
+      -- Six cells. Editing one must still add and remove its nested injection.
+      local function edit(line)
+        api.nvim_buf_set_lines(0, 2, 3, false, { line })
+        parser:parse({ 2, 3 })
+        return parser:children().markdown_inline:children().lua ~= nil
+      end
+      local scans = count
+      local added = edit('| `a` | b |')
+      return { scans, added, edit('| a | b |') }
+    end)
+    eq({ 6, true, false }, result)
+  end)
+
   it('clips nested injections #34098', function()
     insert([=[
       ```lua

@@ -26,6 +26,7 @@ local builtin_directive_handlers
 ---@field has_combined_injections boolean whether the query contains combined injections
 ---@field query TSQuery userdata query object
 ---@field private _processed_patterns table<integer, vim.treesitter.query.ProcessedPattern>
+---@field _has_predicates boolean?
 local Query = {}
 Query.__index = Query
 
@@ -83,6 +84,7 @@ function Query:_process_patterns()
           self.has_conceal = true
         end
       else
+        self._has_predicates = true
         local should_match = true
         if pred_name:match('^not%-') then
           pred_name = pred_name:sub(5)

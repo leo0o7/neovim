@@ -87,6 +87,7 @@ local TSCallbackNames = {
 ---@field package _callbacks_rec table<TSCallbackName,function[]> Callback handlers (recursive)
 ---@field private _children table<string,vim.treesitter.LanguageTree> Injected languages
 ---@field private _injection_query vim.treesitter.Query Queries defining injected languages
+---@field private _empty_injections table<TSTree, true>
 ---@field private _processed_injection_region Range[]? Range for which injections have been processed
 ---@field private _opts table Options
 ---@field private _parser TSParser Parser for language
@@ -149,6 +150,7 @@ function LanguageTree.new(source, lang, opts)
     _opts = opts,
     _injection_query = injections[lang] and query.parse(lang, injections[lang])
       or query.get(lang, 'injections'),
+    _empty_injections = setmetatable({}, { __mode = 'k' }),
     _processed_injection_region = nil,
     _valid_regions = {},
     _num_valid_regions = 0,
@@ -1125,7 +1127,15 @@ function LanguageTree:_get_injections(range, thread_state)
   end
   ---@cast range Range[]
 
-  for tree_index, tree in pairs(self._trees) do
+  -- Trees are immutable. Reuse an empty full scan until an edit or parse replaces
+  -- the tree. A predicate can depend on state outside the tree, so exclude those.
+  local cache = full_scan and not self._injection_query._has_predicates and self._empty_injections
+
+  ---@async
+  ---@param tree_index integer
+  ---@param tree TSTree
+  local function scan_tree(tree_index, tree)
+    local matched = false
     ---@type vim.treesitter.languagetree.Injection
     local injections = {}
     local root_node = tree:root()
@@ -1143,6 +1153,7 @@ function LanguageTree:_get_injections(range, thread_state)
       for pattern, match, metadata in
         self._injection_query:iter_matches(root_node, self._source, start_line, end_line + 1)
       do
+        matched = true
         local lang, combined, ranges = self:_get_injection(match, metadata)
         if lang then
           add_injection(injections, pattern, lang, combined, ranges, parent_ranges, result)
@@ -1155,6 +1166,15 @@ function LanguageTree:_get_injections(range, thread_state)
         self:_subtract_time(thread_state, current_time - start)
         start = hrtime()
       end
+    end
+    if cache and not matched then
+      cache[tree] = true
+    end
+  end
+
+  for tree_index, tree in pairs(self._trees) do
+    if not (cache and cache[tree]) then
+      scan_tree(tree_index, tree)
     end
   end
 
